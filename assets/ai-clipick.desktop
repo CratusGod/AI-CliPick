@@ -7,6 +7,6 @@ Exec=@BIN@ --desktop
 Icon=ai-clipick
 Terminal=false
 Categories=Development;
-Keywords=claude;antigravity;agy;hermes;ai;terminal;cli;ai-clipick;
+Keywords=claude;antigravity;agy;hermes;ai;terminal;cli;
 StartupWMClass=dev.cratusgod.ai-clipick
 StartupNotify=false

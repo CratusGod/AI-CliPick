@@ -5,7 +5,7 @@ use gtk4::gio;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub fn open_settings(
@@ -177,10 +177,13 @@ fn build_paths_terminal_page(
         .build();
 
     let custom_cmd_row = adw::EntryRow::builder()
-        .title("Custom Template ({dir}, {title}, {cmd}, {shell_cmd})")
+        .title("Custom Template (placeholders pre-quoted: {dir}, {title}, {cmd}, {shell_cmd})")
         .text(&cfg.borrow().terminal.custom_command)
+        .show_apply_button(true)
         .sensitive(initial_mode_idx == 3)
         .build();
+
+    let custom_cmd_dirty = Rc::new(Cell::new(false));
 
     {
         let cfg = cfg.clone();
@@ -203,11 +206,45 @@ fn build_paths_terminal_page(
 
     {
         let cfg = cfg.clone();
-        let on_change = on_change.clone();
-        let dialog = dialog.clone();
+        let custom_cmd_dirty = custom_cmd_dirty.clone();
         custom_cmd_row.connect_changed(move |row| {
             cfg.borrow_mut().terminal.custom_command = row.text().to_string();
-            save_and_refresh(&dialog, &cfg, &on_change);
+            custom_cmd_dirty.set(true);
+        });
+    }
+    {
+        let cfg = cfg.clone();
+        let on_change = on_change.clone();
+        let dialog = dialog.clone();
+        let custom_cmd_dirty = custom_cmd_dirty.clone();
+        custom_cmd_row.connect_apply(move |_| {
+            if custom_cmd_dirty.replace(false) {
+                save_and_refresh(&dialog, &cfg, &on_change);
+            }
+        });
+    }
+    {
+        let focus_ctrl = gtk4::EventControllerFocus::new();
+        let cfg = cfg.clone();
+        let on_change = on_change.clone();
+        let dialog = dialog.clone();
+        let custom_cmd_dirty = custom_cmd_dirty.clone();
+        focus_ctrl.connect_leave(move |_| {
+            if custom_cmd_dirty.replace(false) {
+                save_and_refresh(&dialog, &cfg, &on_change);
+            }
+        });
+        custom_cmd_row.add_controller(focus_ctrl);
+    }
+    {
+        let cfg = cfg.clone();
+        let on_change = on_change.clone();
+        let dialog_ref = dialog.clone();
+        let custom_cmd_dirty = custom_cmd_dirty.clone();
+        dialog.connect_closed(move |_| {
+            if custom_cmd_dirty.replace(false) {
+                save_and_refresh(&dialog_ref, &cfg, &on_change);
+            }
         });
     }
 
@@ -552,7 +589,8 @@ fn push_tool_editor(
     pref_page.add(&form_group);
 
     let tid = tool.id.clone();
-    let update_tool = {
+    let tool_dirty = Rc::new(Cell::new(false));
+    let commit_tool = {
         let cfg = cfg.clone();
         let on_change = on_change.clone();
         let dialog = dialog.clone();
@@ -563,17 +601,17 @@ fn push_tool_editor(
         let opts_row = opts_row.clone();
         let dir_row = dir_row.clone();
         let vis_row = vis_row.clone();
-        let preview_row = preview_row.clone();
+        let tool_dirty = tool_dirty.clone();
         let tid = tid.clone();
         Rc::new(move || {
-            let cmd_val = cmd_row.text().to_string();
-            let opts_val = opts_row.text().to_string();
-            preview_row.set_subtitle(&esc(&expand_launch_options(&cmd_val, &opts_val, &[])));
+            if !tool_dirty.replace(false) {
+                return;
+            }
             if let Some(t) = cfg.borrow_mut().tools.iter_mut().find(|t| t.id == tid) {
                 t.name = name_row.text().to_string();
                 t.subtitle = sub_row.text().to_string();
-                t.command = cmd_val;
-                t.launch_options = opts_val;
+                t.command = cmd_row.text().to_string();
+                t.launch_options = opts_row.text().to_string();
                 let dir_txt = dir_row.text().trim().to_string();
                 t.working_dir_override = (!dir_txt.is_empty()).then_some(dir_txt);
                 t.hidden = !vis_row.is_active();
@@ -585,45 +623,74 @@ fn push_tool_editor(
         })
     };
 
+    let mark_dirty_and_preview = {
+        let cmd_row = cmd_row.clone();
+        let opts_row = opts_row.clone();
+        let preview_row = preview_row.clone();
+        let tool_dirty = tool_dirty.clone();
+        Rc::new(move || {
+            tool_dirty.set(true);
+            preview_row.set_subtitle(&esc(&expand_launch_options(
+                &cmd_row.text(),
+                &opts_row.text(),
+                &[],
+            )));
+        })
+    };
+
     {
-        let u = update_tool.clone();
-        name_row.connect_changed(move |_| u());
+        let m = mark_dirty_and_preview.clone();
+        name_row.connect_changed(move |_| m());
     }
     {
-        let u = update_tool.clone();
-        sub_row.connect_changed(move |_| u());
+        let m = mark_dirty_and_preview.clone();
+        sub_row.connect_changed(move |_| m());
     }
     {
-        let u = update_tool.clone();
-        cmd_row.connect_changed(move |_| u());
+        let m = mark_dirty_and_preview.clone();
+        cmd_row.connect_changed(move |_| m());
     }
     {
-        let u = update_tool.clone();
-        opts_row.connect_changed(move |_| u());
+        let m = mark_dirty_and_preview.clone();
+        opts_row.connect_changed(move |_| m());
     }
     {
-        let u = update_tool.clone();
-        dir_row.connect_changed(move |_| u());
+        let m = mark_dirty_and_preview.clone();
+        dir_row.connect_changed(move |_| m());
     }
     {
-        let u = update_tool.clone();
-        vis_row.connect_active_notify(move |_| u());
+        let c = commit_tool.clone();
+        let d = tool_dirty.clone();
+        vis_row.connect_active_notify(move |_| {
+            d.set(true);
+            c();
+        });
     }
     {
         let dir_row_ref = dir_row.clone();
         let parent_win = parent_win.clone();
+        let c = commit_tool.clone();
+        let d = tool_dirty.clone();
         pick_dir_btn.connect_clicked(move |_| {
             let cur = dir_row_ref.text().to_string();
             let dir_row_ref = dir_row_ref.clone();
+            let c = c.clone();
+            let d = d.clone();
             pick_folder(&parent_win, "Choose Starting Path Override", (!cur.is_empty()).then_some(cur.as_str()), move |p| {
                 dir_row_ref.set_text(&p);
+                d.set(true);
+                c();
             });
         });
     }
     {
         let dir_row_ref = dir_row.clone();
+        let c = commit_tool.clone();
+        let d = tool_dirty.clone();
         clear_dir_btn.connect_clicked(move |_| {
             dir_row_ref.set_text("");
+            d.set(true);
+            c();
         });
     }
 
@@ -638,7 +705,9 @@ fn push_tool_editor(
         let on_change_ref = on_change.clone();
         let rebuild_ref = rebuild_cell.clone();
         let tid_ref = tid.clone();
+        let d = tool_dirty.clone();
         reset_row.connect_activated(move |_| {
+            d.set(false);
             if let Some(def) = builtin_tools().into_iter().find(|b| b.id == tid_ref)
                 && let Some(t) = cfg_ref.borrow_mut().tools.iter_mut().find(|t| t.id == tid_ref)
             {
@@ -662,7 +731,9 @@ fn push_tool_editor(
         let on_change_ref = on_change.clone();
         let rebuild_ref = rebuild_cell.clone();
         let tid_ref = tid.clone();
+        let d = tool_dirty.clone();
         del_row.connect_activated(move |_| {
+            d.set(false);
             cfg_ref.borrow_mut().tools.retain(|t| t.id != tid_ref);
             save_and_refresh(&dialog_ref, &cfg_ref, &on_change_ref);
             if let Some(ref f) = *rebuild_ref.borrow() {
@@ -682,6 +753,14 @@ fn push_tool_editor(
         .title(&format!("Edit {}", tool.name))
         .child(&toolbar)
         .build();
+    {
+        let c = commit_tool.clone();
+        subpage.connect_hidden(move |_| c());
+    }
+    {
+        let c = commit_tool.clone();
+        dialog.connect_closed(move |_| c());
+    }
     dialog.push_subpage(&subpage);
 }
 

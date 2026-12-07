@@ -96,19 +96,57 @@ pub fn expand_launch_options(
     cmd
 }
 
+pub fn is_valid_env_key(key: &str) -> bool {
+    !key.is_empty()
+        && !key.starts_with(|c: char| c.is_ascii_digit())
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 pub fn build_zsh_script(
     working_dir: &Path,
     expanded_command: &str,
-    exit_behavior: ExitBehavior,
+    cfg: &AppConfig,
 ) -> String {
     let dir_str = working_dir.to_string_lossy();
     let quoted_dir = shlex::try_quote(&dir_str)
         .map(|cow| cow.into_owned())
         .unwrap_or_else(|_| format!("'{}'", dir_str.replace('\'', "'\\''")));
 
-    match exit_behavior {
-        ExitBehavior::InteractiveZsh => format!("cd {quoted_dir} && {expanded_command}; exec zsh"),
-        ExitBehavior::CloseTerminal => format!("cd {quoted_dir} && {expanded_command}"),
+    let mut exports: Vec<String> = Vec::new();
+    for (key, val) in &cfg.environment.global_env {
+        if is_valid_env_key(key) {
+            let quoted_val = shlex::try_quote(val)
+                .map(|cow| cow.into_owned())
+                .unwrap_or_else(|_| format!("'{}'", val.replace('\'', "'\\''")));
+            exports.push(format!("export {key}={quoted_val}"));
+        }
+    }
+
+    let extra_path_parts: Vec<String> = cfg
+        .environment
+        .extra_paths
+        .iter()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| expand_tilde(s).to_string_lossy().into_owned())
+        .collect();
+    if !extra_path_parts.is_empty() {
+        let joined = extra_path_parts.join(":");
+        let quoted_extra = shlex::try_quote(&joined)
+            .map(|cow| cow.into_owned())
+            .unwrap_or_else(|_| format!("'{}'", joined.replace('\'', "'\\''")));
+        exports.push(format!("export PATH={quoted_extra}:\"$PATH\""));
+    }
+
+    let core = if exports.is_empty() {
+        format!("cd {quoted_dir} && {expanded_command}")
+    } else {
+        let export_block = exports.join("; ");
+        format!("cd {quoted_dir} && {{ {export_block}; {expanded_command}; }}")
+    };
+
+    match cfg.general.exit_behavior {
+        ExitBehavior::InteractiveZsh => format!("{core}; exec zsh"),
+        ExitBehavior::CloseTerminal => core,
     }
 }
 
@@ -301,9 +339,16 @@ pub fn build_launch_plan(
 
     let expanded_command =
         expand_launch_options(&tool.command, &tool.launch_options, extra_trailing_args);
-    let zsh_script = build_zsh_script(&working_dir, &expanded_command, cfg.general.exit_behavior);
+    let zsh_script = build_zsh_script(&working_dir, &expanded_command, cfg);
     let dir_str = working_dir.to_string_lossy().into_owned();
     let title = format!("AI: {}", tool.name);
+    let env_overrides = build_env_overrides(cfg);
+
+    let kitty_bin = || {
+        resolve_command_binary("kitty", &cfg.environment.extra_paths)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "kitty".to_string())
+    };
 
     let (terminal_program, terminal_args) = match cfg.terminal.mode {
         TerminalMode::AutoSystem => detect_system_terminal(
@@ -313,7 +358,7 @@ pub fn build_launch_plan(
             &zsh_script,
         ),
         TerminalMode::KittyWindow => (
-            "kitty".to_string(),
+            kitty_bin(),
             vec![
                 "--directory".into(),
                 dir_str,
@@ -325,9 +370,8 @@ pub fn build_launch_plan(
                 zsh_script.clone(),
             ],
         ),
-        TerminalMode::KittyTab => (
-            "kitty".to_string(),
-            vec![
+        TerminalMode::KittyTab => {
+            let mut args = vec![
                 "@".into(),
                 "launch".into(),
                 "--type=tab".into(),
@@ -335,11 +379,14 @@ pub fn build_launch_plan(
                 dir_str,
                 "--title".into(),
                 title,
-                "zsh".into(),
-                "-ic".into(),
-                zsh_script.clone(),
-            ],
-        ),
+            ];
+            for (k, v) in &env_overrides {
+                args.push("--env".into());
+                args.push(format!("{k}={v}"));
+            }
+            args.extend(["zsh".into(), "-ic".into(), zsh_script.clone()]);
+            (kitty_bin(), args)
+        }
         TerminalMode::CustomTemplate => {
             let quoted_script = shlex::try_quote(&zsh_script)
                 .map(|c| c.into_owned())
@@ -375,7 +422,7 @@ pub fn build_launch_plan(
         zsh_script,
         terminal_program,
         terminal_args,
-        env_overrides: build_env_overrides(cfg),
+        env_overrides,
     })
 }
 
@@ -502,5 +549,40 @@ mod tests {
         let (p3, a3) = terminal_args_for_binary("ghostty", "/tmp", "AI", "echo hi");
         assert_eq!(p3, "ghostty");
         assert!(a3[0].starts_with("--working-directory="));
+    }
+
+    #[test]
+    fn zsh_script_and_kitty_tab_preserve_env_and_extra_paths() {
+        let mut cfg = AppConfig::default();
+        cfg.terminal.mode = TerminalMode::KittyTab;
+        cfg.environment
+            .global_env
+            .insert("MY_API_KEY".into(), "secret value".into());
+        cfg.environment
+            .global_env
+            .insert("BAD-KEY".into(), "ignored".into());
+        cfg.environment.extra_paths = vec!["/opt/custom/bin".into()];
+
+        let tool = ToolConfig {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            command: "claude".into(),
+            ..Default::default()
+        };
+        let ctx = LaunchContext {
+            process_cwd: PathBuf::from("/tmp"),
+            from_desktop: false,
+            cli_dir_override: None,
+        };
+
+        let plan = build_launch_plan(&cfg, &tool, &ctx, &[]).unwrap();
+        assert!(plan.zsh_script.contains("export MY_API_KEY='secret value'"));
+        assert!(!plan.zsh_script.contains("BAD-KEY"));
+        assert!(plan.zsh_script.contains("export PATH=/opt/custom/bin:\"$PATH\""));
+        assert!(plan.terminal_args.contains(&"--env".to_string()));
+        assert!(plan
+            .terminal_args
+            .iter()
+            .any(|a| a == "MY_API_KEY=secret value"));
     }
 }

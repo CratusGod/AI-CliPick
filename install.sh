@@ -29,7 +29,15 @@ while (($#)); do
       shift
       ;;
     -h|--help)
-      sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+      cat <<'EOF'
+Installs or updates AI-CliPick on Arch Linux in one command:
+  curl -fsSL https://raw.githubusercontent.com/CratusGod/AI-CliPick/main/install.sh | bash
+
+Options:
+  --ref <ref>      Branch, tag, or commit to build (default: main)
+  --clean          Remove the source checkout after installing (remote mode only)
+  --uninstall      Remove installed binary, icon, and desktop entry (keeps config)
+EOF
       exit 0
       ;;
     *)
@@ -107,12 +115,14 @@ fi
 say "Building ai-clipick (release)..."
 cd "$SRC_DIR"
 cargo build --release
+TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+TARGET_DIR="${TARGET_DIR:-$SRC_DIR/target}"
 
 mkdir -p "$HOME/.local/bin" \
          "$HOME/.local/share/applications" \
          "$HOME/.local/share/icons/hicolor/scalable/apps"
 
-install -m 755 "$SRC_DIR/target/release/ai-clipick" "$BIN_DST"
+install -m 755 "$TARGET_DIR/release/ai-clipick" "$BIN_DST"
 install -m 644 "$SRC_DIR/assets/ai-clipick.svg" "$ICON_DST"
 sed "s|@BIN@|$BIN_DST|g" "$SRC_DIR/assets/ai-clipick.desktop" > "$DESKTOP_DST"
 chmod 644 "$DESKTOP_DST"

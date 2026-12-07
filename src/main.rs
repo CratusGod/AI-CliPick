@@ -128,17 +128,7 @@ fn main() -> ExitCode {
                 builtin: false,
                 hidden: false,
             };
-            if let Some(existing) = cfg.tools.iter_mut().find(|t| t.id == id) {
-                entry.builtin.clone_into(&mut existing.builtin);
-                existing.name = entry.name;
-                existing.subtitle = entry.subtitle;
-                existing.command = entry.command;
-                existing.launch_options = entry.launch_options;
-                existing.working_dir_override = entry.working_dir_override;
-                existing.hidden = false;
-            } else {
-                cfg.tools.push(entry);
-            }
+            upsert_tool(&mut cfg, entry);
             if let Err(e) = cfg.save() {
                 eprintln!("error: {e}");
                 return ExitCode::FAILURE;
@@ -173,5 +163,47 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         },
+    }
+}
+
+fn upsert_tool(cfg: &mut AppConfig, entry: ToolConfig) {
+    if let Some(existing) = cfg.tools.iter_mut().find(|t| t.id == entry.id) {
+        existing.name = entry.name;
+        existing.subtitle = entry.subtitle;
+        existing.command = entry.command;
+        existing.launch_options = entry.launch_options;
+        existing.working_dir_override = entry.working_dir_override;
+        existing.hidden = false;
+    } else {
+        cfg.tools.push(entry);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upsert_tool_preserves_builtin_flag() {
+        let mut cfg = AppConfig::default();
+        assert!(cfg.tools.iter().find(|t| t.id == "claude").unwrap().builtin);
+
+        upsert_tool(
+            &mut cfg,
+            ToolConfig {
+                id: "claude".into(),
+                name: "Claude Custom".into(),
+                subtitle: "Updated".into(),
+                command: "claude".into(),
+                launch_options: "--continue".into(),
+                working_dir_override: None,
+                builtin: false,
+                hidden: false,
+            },
+        );
+
+        let claude = cfg.tools.iter().find(|t| t.id == "claude").unwrap();
+        assert!(claude.builtin);
+        assert_eq!(claude.launch_options, "--continue");
     }
 }

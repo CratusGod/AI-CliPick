@@ -8,14 +8,17 @@ use gtk4::gio;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 pub const APP_ID: &str = "dev.cratusgod.ai-clipick";
 
 pub fn run_gui(cfg: AppConfig, ctx: LaunchContext, self_test: bool) -> i32 {
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
 
     let cfg_cell = Rc::new(RefCell::new(cfg));
     let ctx_cell = Rc::new(RefCell::new(ctx));
@@ -38,7 +41,9 @@ fn build_window(
     self_test: bool,
 ) {
     let css_provider = create_provider();
+    let initial_follow_colors = cfg.borrow().appearance.follow_wallpaper_colors;
     apply_theme(&css_provider, &cfg.borrow());
+    let applied_follow_colors = Rc::new(Cell::new(initial_follow_colors));
 
     let initial_dir = initial_gui_dir(&cfg.borrow(), &ctx.borrow());
     let active_dir = Rc::new(RefCell::new(initial_dir.clone()));
@@ -164,12 +169,16 @@ fn build_window(
         let list_box = list_box.clone();
         let count_label = count_label.clone();
         let css_provider = css_provider.clone();
+        let applied_follow_colors = applied_follow_colors.clone();
         let displayed_tools = displayed_tools.clone();
         let launch_tool = launch_tool.clone();
 
         Rc::new(move || {
             let cfg_snap = cfg.borrow().clone();
-            apply_theme(&css_provider, &cfg_snap);
+            if cfg_snap.appearance.follow_wallpaper_colors != applied_follow_colors.get() {
+                apply_theme(&css_provider, &cfg_snap);
+                applied_follow_colors.set(cfg_snap.appearance.follow_wallpaper_colors);
+            }
 
             if cfg_snap.appearance.compact_mode {
                 list_box.add_css_class("compact-list");

@@ -146,9 +146,34 @@ pub fn extract_executable_token(command: &str) -> Option<String> {
             .map(std::string::ToString::to_string)
             .collect()
     });
+    let mut saw_env = false;
+    let mut expect_env_arg = false;
+    let mut env_options_done = false;
+
     for token in tokens {
-        if token == "env" {
+        if expect_env_arg {
+            expect_env_arg = false;
             continue;
+        }
+        if token == "env" && !saw_env {
+            saw_env = true;
+            continue;
+        }
+        if saw_env && !env_options_done {
+            if token == "--" {
+                env_options_done = true;
+                continue;
+            }
+            if matches!(
+                token.as_str(),
+                "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string" | "-a" | "--argv0"
+            ) {
+                expect_env_arg = true;
+                continue;
+            }
+            if token.starts_with('-') {
+                continue;
+            }
         }
         // Skip leading KEY=VALUE assignments
         if token.contains('=') && !token.starts_with('/') && !token.starts_with("./") {
@@ -252,6 +277,18 @@ mod tests {
         assert_eq!(
             extract_executable_token("ryoku-rashin terminal"),
             Some("ryoku-rashin".to_string())
+        );
+        assert_eq!(
+            extract_executable_token("env -u ANTHROPIC_API_KEY FOO=1 claude"),
+            Some("claude".to_string())
+        );
+        assert_eq!(
+            extract_executable_token("env -i --unset=FOO -- agy --mode plan"),
+            Some("agy".to_string())
+        );
+        assert_eq!(
+            extract_executable_token("env -C /tmp hermes"),
+            Some("hermes".to_string())
         );
     }
 
