@@ -32,6 +32,7 @@ pub struct GeneralConfig {
     pub always_use_cwd: bool,
     pub close_on_launch: bool,
     pub exit_behavior: ExitBehavior,
+    pub check_updates_on_startup: bool,
 }
 
 impl Default for GeneralConfig {
@@ -41,6 +42,7 @@ impl Default for GeneralConfig {
             always_use_cwd: false,
             close_on_launch: true,
             exit_behavior: ExitBehavior::InteractiveZsh,
+            check_updates_on_startup: true,
         }
     }
 }

@@ -103,9 +103,9 @@ if ((!LOCAL_MODE)); then
   mkdir -p "$(dirname "$SRC_DIR")"
   if [[ -d "$SRC_DIR/.git" ]]; then
     say "Updating source checkout ($REF)..."
-    git -C "$SRC_DIR" fetch --tags origin
-    git -C "$SRC_DIR" checkout "$REF"
-    git -C "$SRC_DIR" pull --ff-only origin "$REF" || true
+    git -C "$SRC_DIR" fetch --tags --prune origin
+    git -C "$SRC_DIR" checkout -f "$REF"
+    git -C "$SRC_DIR" reset --hard "origin/$REF" 2>/dev/null || git -C "$SRC_DIR" checkout -f "$REF"
   else
     say "Cloning $REPO_URL..."
     git clone --branch "$REF" "$REPO_URL" "$SRC_DIR"

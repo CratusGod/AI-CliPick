@@ -1,17 +1,21 @@
 use crate::config::{AppConfig, ExitBehavior, TerminalMode, ToolConfig, collapse_tilde, default_starting_dir, expand_tilde};
 use crate::launcher::expand_launch_options;
 use crate::registry::{builtin_tools, detect_parent_env_conflicts, resolve_command_binary};
+use crate::updater::{self, UpdateCheck};
 use gtk4::gio;
 use gtk4::prelude::*;
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc;
 
 pub fn open_settings(
     parent: &adw::ApplicationWindow,
     cfg: Rc<RefCell<AppConfig>>,
     on_change: Rc<dyn Fn()>,
+    restart_info: (bool, PathBuf),
 ) -> adw::PreferencesDialog {
     let dialog = adw::PreferencesDialog::builder()
         .title("AI-CliPick Settings")
@@ -20,7 +24,7 @@ pub fn open_settings(
         .search_enabled(false)
         .build();
 
-    build_paths_terminal_page(&dialog, parent, cfg.clone(), on_change.clone());
+    build_paths_terminal_page(&dialog, parent, cfg.clone(), on_change.clone(), restart_info);
     build_tools_page(&dialog, parent, cfg.clone(), on_change.clone());
     build_environment_page(&dialog, cfg.clone(), on_change.clone());
     build_appearance_page(&dialog, cfg, on_change);
@@ -71,6 +75,7 @@ fn build_paths_terminal_page(
     parent_win: &adw::ApplicationWindow,
     cfg: Rc<RefCell<AppConfig>>,
     on_change: Rc<dyn Fn()>,
+    restart_info: (bool, PathBuf),
 ) {
     let page = adw::PreferencesPage::builder()
         .title("General")
@@ -295,8 +300,212 @@ fn build_paths_terminal_page(
         });
     }
     term_group.add(&close_row);
-
     page.add(&term_group);
+
+    let update_group = adw::PreferencesGroup::builder()
+        .title("Updates")
+        .description("Reinstalls the latest commit from GitHub in place using the single-command installer.")
+        .build();
+
+    let version_row = adw::ActionRow::builder()
+        .title(&esc(&format!("AI-CliPick v{}", updater::current_version())))
+        .subtitle(&esc(&format!(
+            "Installed build: {}",
+            updater::current_short_sha()
+        )))
+        .build();
+
+    let spinner = gtk4::Spinner::builder()
+        .valign(gtk4::Align::Center)
+        .visible(false)
+        .build();
+    let check_btn = gtk4::Button::builder()
+        .icon_name("view-refresh-symbolic")
+        .valign(gtk4::Align::Center)
+        .css_classes(["flat"])
+        .tooltip_text("Check GitHub for updates")
+        .build();
+    let update_btn = gtk4::Button::builder()
+        .label("Update")
+        .valign(gtk4::Align::Center)
+        .css_classes(["flat"])
+        .tooltip_text("Reinstall latest version from GitHub")
+        .build();
+    let restart_btn = gtk4::Button::builder()
+        .label("Restart")
+        .valign(gtk4::Align::Center)
+        .css_classes(["suggested-action"])
+        .visible(false)
+        .build();
+
+    version_row.add_suffix(&spinner);
+    version_row.add_suffix(&check_btn);
+    version_row.add_suffix(&update_btn);
+    version_row.add_suffix(&restart_btn);
+    update_group.add(&version_row);
+
+    {
+        let version_row = version_row.clone();
+        let spinner = spinner.clone();
+        let update_btn = update_btn.clone();
+        check_btn.connect_clicked(move |check_btn| {
+            spinner.set_visible(true);
+            spinner.set_spinning(true);
+            check_btn.set_sensitive(false);
+            version_row.set_subtitle("Checking GitHub...");
+
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(updater::check_for_updates());
+            });
+
+            let version_row = version_row.clone();
+            let spinner = spinner.clone();
+            let check_btn = check_btn.clone();
+            let update_btn = update_btn.clone();
+            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        spinner.set_spinning(false);
+                        spinner.set_visible(false);
+                        check_btn.set_sensitive(true);
+                        match res {
+                            Ok(UpdateCheck::UpToDate { sha }) => {
+                                update_btn.remove_css_class("suggested-action");
+                                update_btn.add_css_class("flat");
+                                version_row.set_subtitle(&esc(&format!(
+                                    "Up to date ({})",
+                                    updater::short_sha(&sha)
+                                )));
+                            }
+                            Ok(UpdateCheck::UpdateAvailable {
+                                local_sha,
+                                remote_sha,
+                            }) => {
+                                update_btn.remove_css_class("flat");
+                                update_btn.add_css_class("suggested-action");
+                                version_row.set_subtitle(&esc(&format!(
+                                    "Update available: {} -> {}",
+                                    updater::short_sha(&local_sha),
+                                    updater::short_sha(&remote_sha)
+                                )));
+                            }
+                            Ok(UpdateCheck::UnknownLocal { remote_sha }) => {
+                                update_btn.remove_css_class("flat");
+                                update_btn.add_css_class("suggested-action");
+                                version_row.set_subtitle(&esc(&format!(
+                                    "Latest on GitHub: {}",
+                                    updater::short_sha(&remote_sha)
+                                )));
+                            }
+                            Err(e) => {
+                                version_row.set_subtitle(&esc(&e));
+                            }
+                        }
+                        gtk4::glib::ControlFlow::Break
+                    }
+                    Err(mpsc::TryRecvError::Empty) => gtk4::glib::ControlFlow::Continue,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        spinner.set_spinning(false);
+                        spinner.set_visible(false);
+                        check_btn.set_sensitive(true);
+                        gtk4::glib::ControlFlow::Break
+                    }
+                }
+            });
+        });
+    }
+
+    {
+        let dialog = dialog.clone();
+        let version_row = version_row.clone();
+        let spinner = spinner.clone();
+        let check_btn = check_btn.clone();
+        let restart_btn = restart_btn.clone();
+        update_btn.connect_clicked(move |update_btn| {
+            spinner.set_visible(true);
+            spinner.set_spinning(true);
+            check_btn.set_sensitive(false);
+            update_btn.set_sensitive(false);
+            version_row.set_subtitle("Updating from GitHub (building latest release)...");
+
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(updater::run_one_line_installer());
+            });
+
+            let dialog = dialog.clone();
+            let version_row = version_row.clone();
+            let spinner = spinner.clone();
+            let check_btn = check_btn.clone();
+            let update_btn = update_btn.clone();
+            let restart_btn = restart_btn.clone();
+            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        spinner.set_spinning(false);
+                        spinner.set_visible(false);
+                        check_btn.set_sensitive(true);
+                        update_btn.set_sensitive(true);
+                        match res {
+                            Ok(_) => {
+                                update_btn.set_visible(false);
+                                restart_btn.set_visible(true);
+                                version_row.set_subtitle("Updated cleanly. Restart to use the latest build.");
+                                dialog.add_toast(adw::Toast::new("AI-CliPick updated cleanly"));
+                            }
+                            Err(e) => {
+                                version_row.set_subtitle(&esc(&e));
+                                dialog.add_toast(adw::Toast::new("Update failed — see status row"));
+                            }
+                        }
+                        gtk4::glib::ControlFlow::Break
+                    }
+                    Err(mpsc::TryRecvError::Empty) => gtk4::glib::ControlFlow::Continue,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        spinner.set_spinning(false);
+                        spinner.set_visible(false);
+                        check_btn.set_sensitive(true);
+                        update_btn.set_sensitive(true);
+                        gtk4::glib::ControlFlow::Break
+                    }
+                }
+            });
+        });
+    }
+
+    {
+        let parent_win = parent_win.clone();
+        let dialog = dialog.clone();
+        let (from_desktop, active_dir) = restart_info;
+        restart_btn.connect_clicked(move |_| {
+            match updater::spawn_self_restart(from_desktop, Some(&active_dir)) {
+                Ok(()) => {
+                    dialog.force_close();
+                    parent_win.close();
+                }
+                Err(e) => dialog.add_toast(adw::Toast::new(&e)),
+            }
+        });
+    }
+
+    let auto_check_row = adw::SwitchRow::builder()
+        .title("Check for Updates on Startup")
+        .subtitle("Silently checks GitHub in the background when AI-CliPick opens")
+        .active(cfg.borrow().general.check_updates_on_startup)
+        .build();
+    {
+        let cfg = cfg.clone();
+        let on_change = on_change.clone();
+        let dialog = dialog.clone();
+        auto_check_row.connect_active_notify(move |row| {
+            cfg.borrow_mut().general.check_updates_on_startup = row.is_active();
+            save_and_refresh(&dialog, &cfg, &on_change);
+        });
+    }
+    update_group.add(&auto_check_row);
+
+    page.add(&update_group);
     dialog.add(&page);
 }
 

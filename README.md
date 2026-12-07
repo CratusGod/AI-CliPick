@@ -9,7 +9,7 @@ A lightweight, native Rust + GTK4/Libadwaita launcher and CLI manager for Arch L
 - **Steam-style Launch Options** — add any trailing flags (`--continue --model opus`) or `%command%` wrappers (`ENV_VAR=1 %command% --yolo`) per AI without brittle hardcoded flag lists.
 - **Auto-detects your Arch terminal** — works out of the box with `ryoku-app`, `$TERMINAL`, `kitty`, `ghostty`, `alacritty`, `foot`, `wezterm`, `konsole`, `gnome-terminal`, and `xterm` (plus Kitty tab mode and custom command templates).
 - **Follows wallpaper colors** — automatically picks up `matugen`, `pywal`, or desktop `colors.json` palettes, or falls back cleanly to your system GTK/Adwaita theme.
-- **4-tab Settings & full CLI** — reorder/hide/add AIs, configure global environment variables, and manage sessions headlessly from the CLI.
+- **4-tab Settings, In-App Updater & CLI** — reorder/hide/add AIs, configure global environment variables, update/reinstall cleanly from GitHub inside Settings (or `ai-clipick update`), and manage sessions from the CLI.
 
 ## Install on Arch Linux
 
@@ -51,6 +51,7 @@ ai-clipick list             # List installed AI CLIs (--all for missing/hidden, 
 ai-clipick run claude       # Launch Claude Code directly (--dry-run to preview)
 ai-clipick add my-ai --name "My AI" --cmd my-cli --launch-options "--continue"
 ai-clipick remove my-ai
+ai-clipick update           # Check/reinstall latest release from GitHub (--check, --dry-run)
 ai-clipick config path      # Print ~/.config/ai-clipick/config.json
 ```
 

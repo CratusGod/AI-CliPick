@@ -3,6 +3,7 @@ use crate::launcher::{LaunchContext, build_launch_plan, execute_launch, initial_
 use crate::registry::{ResolvedTool, visible_tools};
 use crate::settings_dialog::open_settings;
 use crate::theme::{apply_theme, create_provider};
+use crate::updater::{self, UpdateCheck};
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::prelude::*;
@@ -11,6 +12,7 @@ use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc;
 
 pub const APP_ID: &str = "dev.cratusgod.ai-clipick";
 
@@ -65,6 +67,13 @@ fn build_window(
         .build();
     header.pack_end(&settings_btn);
     toolbar_view.add_top_bar(&header);
+
+    let update_banner = adw::Banner::builder()
+        .title("Update available on GitHub")
+        .button_label("Update")
+        .revealed(false)
+        .build();
+    toolbar_view.add_top_bar(&update_banner);
 
     let root_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -323,9 +332,101 @@ fn build_window(
     {
         let window_ref = window.clone();
         let cfg = cfg.clone();
+        let ctx = ctx.clone();
+        let active_dir = active_dir.clone();
         let refresh_ui = refresh_ui.clone();
         settings_btn.connect_clicked(move |_| {
-            let _ = open_settings(&window_ref, cfg.clone(), refresh_ui.clone());
+            let info = (ctx.borrow().from_desktop, active_dir.borrow().clone());
+            let _ = open_settings(&window_ref, cfg.clone(), refresh_ui.clone(), info);
+        });
+    }
+
+    // Banner Update / Restart action
+    {
+        let update_ready_for_restart = Rc::new(Cell::new(false));
+        let updating_now = Rc::new(Cell::new(false));
+        let window_ref = window.clone();
+        let ctx = ctx.clone();
+        let active_dir = active_dir.clone();
+        let toast_overlay = toast_overlay.clone();
+        update_banner.connect_button_clicked(move |banner| {
+            if update_ready_for_restart.get() {
+                match updater::spawn_self_restart(
+                    ctx.borrow().from_desktop,
+                    Some(&active_dir.borrow()),
+                ) {
+                    Ok(()) => window_ref.close(),
+                    Err(e) => toast_overlay.add_toast(adw::Toast::new(&e)),
+                }
+                return;
+            }
+            if updating_now.replace(true) {
+                return;
+            }
+            banner.set_title("Updating AI-CliPick from GitHub...");
+            banner.set_button_label(Some("Updating..."));
+
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(updater::run_one_line_installer());
+            });
+
+            let banner = banner.clone();
+            let update_ready = update_ready_for_restart.clone();
+            let updating_now = updating_now.clone();
+            let toast_overlay = toast_overlay.clone();
+            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        updating_now.set(false);
+                        match res {
+                            Ok(_) => {
+                                update_ready.set(true);
+                                banner.set_title("Updated! Restart AI-CliPick to use the new build.");
+                                banner.set_button_label(Some("Restart"));
+                            }
+                            Err(e) => {
+                                banner.set_button_label(Some("Retry"));
+                                toast_overlay.add_toast(adw::Toast::new(&e));
+                            }
+                        }
+                        gtk4::glib::ControlFlow::Break
+                    }
+                    Err(mpsc::TryRecvError::Empty) => gtk4::glib::ControlFlow::Continue,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        updating_now.set(false);
+                        banner.set_button_label(Some("Update"));
+                        gtk4::glib::ControlFlow::Break
+                    }
+                }
+            });
+        });
+    }
+
+    // Background update check on startup
+    if cfg.borrow().general.check_updates_on_startup
+        && !self_test
+        && std::env::var_os("AI_CLIPICK_NO_UPDATE_CHECK").is_none()
+    {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(updater::check_for_updates());
+        });
+
+        let update_banner = update_banner.clone();
+        gtk4::glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+            match rx.try_recv() {
+                Ok(Ok(UpdateCheck::UpdateAvailable { remote_sha, .. })) => {
+                    update_banner.set_title(&format!(
+                        "Update available ({})",
+                        updater::short_sha(&remote_sha)
+                    ));
+                    update_banner.set_revealed(true);
+                    gtk4::glib::ControlFlow::Break
+                }
+                Ok(_) | Err(mpsc::TryRecvError::Disconnected) => gtk4::glib::ControlFlow::Break,
+                Err(mpsc::TryRecvError::Empty) => gtk4::glib::ControlFlow::Continue,
+            }
         });
     }
 
@@ -334,6 +435,8 @@ fn build_window(
     {
         let window_ref = window.clone();
         let cfg = cfg.clone();
+        let ctx = ctx.clone();
+        let active_dir = active_dir.clone();
         let refresh_ui = refresh_ui.clone();
         let displayed_tools = displayed_tools.clone();
         let launch_tool = launch_tool.clone();
@@ -343,7 +446,8 @@ fn build_window(
                 return gtk4::glib::Propagation::Stop;
             }
             if state.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::comma {
-                let _ = open_settings(&window_ref, cfg.clone(), refresh_ui.clone());
+                let info = (ctx.borrow().from_desktop, active_dir.borrow().clone());
+                let _ = open_settings(&window_ref, cfg.clone(), refresh_ui.clone(), info);
                 return gtk4::glib::Propagation::Stop;
             }
             if let Some(ch) = key.to_unicode()
@@ -369,6 +473,7 @@ fn build_window(
     if self_test {
         let window_ref = window.clone();
         let cfg = cfg.clone();
+        let ctx = ctx.clone();
         let refresh_ui = refresh_ui.clone();
         let active_dir = active_dir.clone();
         let displayed_tools = displayed_tools.clone();
@@ -381,7 +486,8 @@ fn build_window(
                 tools_count
             );
 
-            let dlg = open_settings(&window_ref, cfg.clone(), refresh_ui.clone());
+            let info = (ctx.borrow().from_desktop, active_dir.borrow().clone());
+            let dlg = open_settings(&window_ref, cfg.clone(), refresh_ui.clone(), info);
             println!("SELF_TEST: settings_dialog_opened=true");
 
             gtk4::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {

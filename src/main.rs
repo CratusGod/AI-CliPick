@@ -5,6 +5,7 @@ mod launcher;
 mod registry;
 mod settings_dialog;
 mod theme;
+mod updater;
 
 use clap::Parser;
 use cli::{Cli, Command, ConfigAction};
@@ -163,6 +164,64 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         },
+        Some(Command::Update { check, dry_run }) => {
+            if dry_run {
+                println!(
+                    "Current: v{} ({})\nCommand: {}",
+                    updater::current_version(),
+                    updater::current_short_sha(),
+                    updater::ONE_LINE_INSTALL_CMD
+                );
+                return ExitCode::SUCCESS;
+            }
+            if check {
+                match updater::check_for_updates() {
+                    Ok(updater::UpdateCheck::UpToDate { sha }) => {
+                        println!(
+                            "AI-CliPick v{} ({}) is up to date.",
+                            updater::current_version(),
+                            updater::short_sha(&sha)
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Ok(updater::UpdateCheck::UpdateAvailable {
+                        local_sha,
+                        remote_sha,
+                    }) => {
+                        println!(
+                            "Update available: {} -> {}. Run `ai-clipick update` to install.",
+                            updater::short_sha(&local_sha),
+                            updater::short_sha(&remote_sha)
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Ok(updater::UpdateCheck::UnknownLocal { remote_sha }) => {
+                        println!(
+                            "Latest on GitHub: {} (local commit unknown). Run `ai-clipick update` to reinstall.",
+                            updater::short_sha(&remote_sha)
+                        );
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
+            } else {
+                match updater::run_one_line_installer() {
+                    Ok(out) => {
+                        if !out.is_empty() {
+                            println!("{out}");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+        }
     }
 }
 

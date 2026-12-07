@@ -86,6 +86,15 @@ pub enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Check for updates or reinstall the latest version from GitHub
+    Update {
+        /// Only check if a newer commit is available on GitHub
+        #[arg(long)]
+        check: bool,
+        /// Print the update command without executing it
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
