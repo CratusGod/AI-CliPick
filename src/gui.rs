@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-pub const APP_ID: &str = "dev.cratusgod.ai-terminal";
+pub const APP_ID: &str = "dev.cratusgod.ai-clipick";
 
 pub fn run_gui(cfg: AppConfig, ctx: LaunchContext, self_test: bool) -> i32 {
     let app = adw::Application::builder().application_id(APP_ID).build();
@@ -45,7 +45,7 @@ fn build_window(
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("AI Terminal")
+        .title("AI-CliPick")
         .default_width(460)
         .default_height(500)
         .build();

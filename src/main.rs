@@ -83,7 +83,7 @@ fn main() -> ExitCode {
             extra_args,
         }) => {
             let Some(tool) = find_tool(&cfg, &id) else {
-                eprintln!("error: unknown tool '{id}'. Run `ai-terminal list --all` to see IDs.");
+                eprintln!("error: unknown tool '{id}'. Run `ai-clipick list --all` to see IDs.");
                 return ExitCode::FAILURE;
             };
             let ctx = LaunchContext {

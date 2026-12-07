@@ -1,9 +1,9 @@
 [package]
-name = "ai-terminal"
+name = "ai-clipick"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/CratusGod/ai-terminal"
+repository = "https://github.com/CratusGod/AI-CliPick"
 description = "Native GTK4/Libadwaita AI CLI launcher and CLI manager for Claude Code, Antigravity, Hermes, and custom AI terminals"
 
 [dependencies]

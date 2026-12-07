@@ -14,7 +14,7 @@ pub fn open_settings(
     on_change: Rc<dyn Fn()>,
 ) -> adw::PreferencesDialog {
     let dialog = adw::PreferencesDialog::builder()
-        .title("AI Terminal Settings")
+        .title("AI-CliPick Settings")
         .content_width(620)
         .content_height(600)
         .search_enabled(false)
@@ -79,7 +79,7 @@ fn build_paths_terminal_page(
 
     let dir_group = adw::PreferencesGroup::builder()
         .title("Starting Directory")
-        .description("Used when opened from the App Launcher or Dock. Running ai-terminal from a folder uses that folder automatically.")
+        .description("Used when opened from the App Launcher or Dock. Running ai-clipick from a folder uses that folder automatically.")
         .build();
 
     let default_dir_row = adw::ActionRow::builder()

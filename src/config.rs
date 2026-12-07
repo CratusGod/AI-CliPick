@@ -157,7 +157,7 @@ impl AppConfig {
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join(".config")
         });
-        base.join("ai-terminal").join("config.json")
+        base.join("ai-clipick").join("config.json")
     }
 
     pub fn load_or_init() -> Result<Self, String> {
@@ -271,7 +271,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("ai-terminal-test-{name}-{nanos}"))
+        std::env::temp_dir().join(format!("ai-clipick-test-{name}-{nanos}"))
     }
 
     #[test]

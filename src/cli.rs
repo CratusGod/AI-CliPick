@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "ai-terminal",
+    name = "ai-clipick",
     version,
     about = "Choose and launch Claude Code, Antigravity, Hermes, or custom AI CLIs"
 )]
