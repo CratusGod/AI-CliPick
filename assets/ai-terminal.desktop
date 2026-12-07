@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=AI Terminal
+GenericName=AI CLI Launcher
+Comment=Choose and launch Claude Code, Antigravity, Hermes, or other AI terminals
+Exec=@BIN@ --desktop
+Icon=ai-terminal
+Terminal=false
+Categories=Development;
+Keywords=claude;antigravity;agy;hermes;ai;terminal;cli;
+StartupWMClass=dev.cratusgod.ai-terminal
+StartupNotify=false
